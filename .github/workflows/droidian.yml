@@ -1,0 +1,51 @@
+name: droidian
+on:
+  push:
+    branches: [droidian]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply fixes
+        run: |
+          cat >> arch/arm64/configs/acer_t482l_defconfig <<'EOF'
+          CONFIG_DEVTMPFS=y
+          CONFIG_VT=y
+          CONFIG_NAMESPACES=y
+          CONFIG_PID_NS=y
+          CONFIG_IPC_NS=y
+          CONFIG_UTS_NS=y
+          CONFIG_SYSVIPC=y
+          CONFIG_DEVPTS_MULTIPLE_INSTANCES=y
+          CONFIG_RD_LZMA=y
+          # CONFIG_ANDROID_PARANOID_NETWORK is not set
+          EOF
+          K=debian/kernel-info.mk
+          sed -i 's|^KERNEL_BUILD_TARGET = .*|KERNEL_BUILD_TARGET = Image.gz|' $K
+          sed -i 's|^KERNEL_IMAGE_DTB = .*|KERNEL_IMAGE_DTB = ../../boot/acer_t482l/dtb|' $K
+          echo 'CLANG_VERSION = 9.0-r353983c' >> $K
+          sed -i 's|^HOSTCFLAGS *:=|& -fcommon|' Makefile
+          find . \( -name 'Makefile*' -o -name 'Kbuild*' \) -not -path './scripts/*' \
+            -exec sed -i -E 's/-Werror([[:space:]]|$)/\1/g' {} +
+      - name: Build
+        run: |
+          mkdir -p $HOME/pkgs
+          docker run --rm -v $HOME/pkgs:/buildd -v $PWD:/buildd/sources \
+            quay.io/droidian/build-essential:trixie-amd64 bash -c '
+            cd /buildd/sources &&
+            git config --global --add safe.directory /buildd/sources &&
+            apt-get update &&
+            apt-get install -y linux-packaging-snippets &&
+            chmod +x debian/rules &&
+            rm -f debian/control &&
+            debian/rules debian/control &&
+            DEB_BUILD_OPTIONS=parallel=4 RELENG_HOST_ARCH=arm64 releng-build-package'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: droidian-boot
+          path: |
+            out/KERNEL_OBJ/boot.img
+            out/KERNEL_OBJ/vbmeta.img
